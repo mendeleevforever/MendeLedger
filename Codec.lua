@@ -440,3 +440,71 @@ function Codec.Repack(s, compress)
     if not changed then return s, false end
     return Assemble(item.m, item.ref7, parts), true
 end
+
+-------------------------------------------------------------------------------
+-- Packing a whole store for the saved file. A Lua 5.1 file can hold at most
+-- 262,143 distinct values (strings and numbers), and a file past that fails to
+-- load completely ("constant table overflow"), so the game hands the addon
+-- nothing. One string per item came close once Auctionator recorded every
+-- random-suffix variant, so at logout each store is packed into a few large
+-- strings (about 1 MB each) and unpacked again when the addon loads.
+-- A chunk is PACK_BYTE, then entries of varint(#key) key varint(#value) value.
+-------------------------------------------------------------------------------
+local PACK_BYTE = "\2"
+Codec.PACK_CHUNK = 1048576
+
+local function VarintString(n)
+    local b = {}
+    PushVarint(b, n)
+    return char(unpack(b))
+end
+
+-- chunks (a list of strings) and the number of entries packed
+function Codec.PackStore(items, chunkBytes)
+    chunkBytes = chunkBytes or Codec.PACK_CHUNK
+    local keys = {}
+    for k, v in pairs(items) do
+        if type(k) == "string" and type(v) == "string" then keys[#keys + 1] = k end
+    end
+    table.sort(keys)                                  -- the same order on every save
+    local chunks, parts, size = {}, { PACK_BYTE }, 1
+    for _, k in ipairs(keys) do
+        local v = items[k]
+        local entry = VarintString(#k) .. k .. VarintString(#v) .. v
+        if size > 1 and size + #entry > chunkBytes then
+            chunks[#chunks + 1] = concat(parts)
+            parts, size = { PACK_BYTE }, 1
+        end
+        parts[#parts + 1] = entry
+        size = size + #entry
+    end
+    if size > 1 then chunks[#chunks + 1] = concat(parts) end
+    return chunks, #keys
+end
+
+-- Fills `into` (or a new table) from packed chunks; returns it, the number of
+-- entries read and the number of damaged chunks (read up to the damage)
+function Codec.UnpackStore(chunks, into)
+    into = into or {}
+    local n, bad = 0, 0
+    for _, s in ipairs(chunks) do
+        if type(s) ~= "string" or sub(s, 1, 1) ~= PACK_BYTE then
+            bad = bad + 1
+        else
+            local pos, size = 2, #s
+            while pos <= size do
+                local kl, vl
+                kl, pos = ReadVarint(s, pos)
+                if not kl or pos + kl - 1 > size then bad = bad + 1 break end
+                local k = sub(s, pos, pos + kl - 1)
+                pos = pos + kl
+                vl, pos = ReadVarint(s, pos)
+                if not vl or pos + vl - 1 > size then bad = bad + 1 break end
+                into[k] = sub(s, pos, pos + vl - 1)
+                pos = pos + vl
+                n = n + 1
+            end
+        end
+    end
+    return into, n, bad
+end

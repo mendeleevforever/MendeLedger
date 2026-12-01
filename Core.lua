@@ -29,7 +29,7 @@ local ML = {}
 ns.ML = ML
 _G.MendeLedger = ML
 
-ML.VERSION          = "0.4.0"
+ML.VERSION          = "0.4.1"
 ML.TESTED_INTERFACE = 16001                                   -- RETEST: the build this was written against
 ML.PREFIX           = "|cffe6b422MendeLedger:|r "
 
@@ -256,6 +256,7 @@ ns.DEFAULTS = {
     realms      = {},             -- [auction house key, e.g. "US-PvE-Alliance", or an old realm key] = { items = ..., ... }
     houses      = {},             -- [auction house key] = { seen, aKey = Auctionator's list now, aKeys = every list it used }
     catchUp     = 0,              -- 1 once the 0.2.9 one-time re-read of Auctionator's lists has run
+    suffixKeys  = 0,              -- 2 once history under Auctionator 350's label keys moved to numbered keys
     books       = { tx = {}, seen = {} },   -- Ledger tab: sales, purchases, deposits; mail already counted
     characters  = {},             -- [UnitGUID("player")] = { name, ah, seen } for the Ledger tab
 }
@@ -281,9 +282,49 @@ local function MergeDefaults(dst, defaults)
     return dst
 end
 
+-- Unpacks a store saved by PackForSave. Entries an older version recorded
+-- unpacked in the meantime are merged in, not overwritten.
+local function UnpackInto(t, field, packedField, compress, openFrom)
+    local packed = t[packedField]
+    if type(packed) ~= "table" then return 0, 0 end
+    local Codec = ns.Codec
+    local items, n, bad = Codec.UnpackStore(packed)
+    if type(t[field]) == "table" then
+        for k, v in pairs(t[field]) do
+            if type(k) == "string" and type(v) == "string" then
+                local old = items[k]
+                if old then
+                    local L = Codec.Decode(v)
+                    items[k] = Codec.Merge(old, L, (Codec.Summary(v)), compress, openFrom) or old
+                else
+                    items[k] = v
+                end
+            end
+        end
+    end
+    t[field], t[packedField] = items, nil
+    return n, bad
+end
+
 function ML:InitDB()
-    if type(MendeLedgerDB) ~= "table" then MendeLedgerDB = {} end
+    -- nothing saved: a first install, or a saved file the game couldn't load
+    local fresh = type(MendeLedgerDB) ~= "table"
+    if fresh then MendeLedgerDB = {} end
     local db = MergeDefaults(MendeLedgerDB, ns.DEFAULTS)
+
+    -- histories are packed into a few large strings in the saved file
+    local damaged = 0
+    for _, r in pairs(db.realms) do
+        if type(r) == "table" then
+            local _, bad = UnpackInto(r, "items", "packed", db.settings.compress, ns.Today())
+            damaged = damaged + bad
+            if type(r.scans) == "table" then
+                _, bad = UnpackInto(r.scans, "items", "packed", db.settings.compress, nil)
+                damaged = damaged + bad
+            end
+        end
+    end
+    self.damagedChunks = damaged
 
     for key, r in pairs(db.realms) do
         if type(key) ~= "string" or type(r) ~= "table" then
@@ -350,11 +391,13 @@ function ML:InitDB()
     -- which days are final
     self.sessionDay = ns.Today()
 
-    -- per character: the realm this character's prices are filed under. The
-    -- game keeps this file in the character's realm folder, so it stays right
-    -- even though WoW Forever no longer tells addons the realm.
+    -- per character (a separate file from the account-wide one): the auction
+    -- house this character's prices are filed under, and how much history the
+    -- account file held at the last logout, to notice a file that didn't load
     if type(MendeLedgerCharDB) ~= "table" then MendeLedgerCharDB = {} end
     local char = MendeLedgerCharDB
+    if type(char.lastSave) ~= "table" or type(char.lastSave.items) ~= "number" then char.lastSave = nil end
+    if fresh and char.lastSave and char.lastSave.items > 0 then self.lostSave = char.lastSave end
     -- char.realm was written by 0.2.6; it's only read to move that history (never written)
     if char.realm ~= nil and (type(char.realm) ~= "string" or char.realm == "") then char.realm = nil end
     if char.ah ~= nil and (type(char.ah) ~= "string" or char.ah == "") then char.ah = nil end
@@ -687,7 +730,54 @@ local function Step(what, fn)
     if not ok then ns.Print(("|cffff4040%s failed:|r %s"):format(what, tostring(err))) end
 end
 
+-- Before the game writes the saved file: pack every store (see
+-- Codec.PackStore), and note in this character's own file how much history
+-- the account file holds, so a file that later fails to load is noticed.
+function ML:PackForSave()
+    local db = self.db
+    if not db then return end
+    local items = 0
+    for _, r in pairs(db.realms) do
+        if type(r) == "table" and type(r.items) == "table" then
+            local ok, chunks, n = pcall(ns.Codec.PackStore, r.items)
+            if ok then r.packed, r.items = chunks, nil; items = items + n end
+        end
+        if type(r) == "table" and type(r.scans) == "table" and type(r.scans.items) == "table" then
+            local ok, chunks = pcall(ns.Codec.PackStore, r.scans.items)
+            if ok then r.scans.packed, r.scans.items = chunks, nil end
+        end
+    end
+    if self.charDB and items > 0 then
+        self.charDB.lastSave = { items = items, at = time(), version = ML.VERSION }
+    end
+end
+ns.On("PLAYER_LOGOUT", function()
+    local ok, err = pcall(ML.PackForSave, ML)
+    if not ok then print("MendeLedger: couldn't pack history for saving: " .. tostring(err)) end
+end)
+
+-- The account file arrived empty although this character saw it full: the
+-- game couldn't load it. Say so plainly, while the file can still be copied.
+function ML:WarnLostSave()
+    local lost = self.lostSave
+    if not lost then return end
+    local when = lost.at and date("%B %d", lost.at) or "your last logout"
+    local lines = {
+        ("|cffff4040MendeLedger: your saved history didn't load.|r When this character last logged out (%s) it held %s items; the game gave MendeLedger nothing this time, so the file is damaged or couldn't be read."):format(when, ns.Commas(lost.items)),
+        "To keep a chance of getting it back, |cffffd100don't log out or /reload yet|r. Alt-Tab and copy |cffffd100World of Warcraft\\_forever_\\WTF\\Account\\<your account>\\SavedVariables\\MendeLedger.lua|r (and MendeLedger.lua.bak, if there is one) somewhere safe. Logging out replaces it.",
+    }
+    for _, l in ipairs(lines) do print(l) end
+    if StaticPopupDialogs and StaticPopup_Show then
+        StaticPopupDialogs.MENDELEDGER_LOST = {
+            text = "MendeLedger's saved history didn't load (it held %s items).\n\nBefore you log out or reload, copy\nWTF\\Account\\<your account>\\SavedVariables\\MendeLedger.lua\nsomewhere safe: logging out replaces it.",
+            button1 = OKAY or "OK", timeout = 0, whileDead = true, hideOnEscape = true,
+        }
+        StaticPopup_Show("MENDELEDGER_LOST", ns.Commas(lost.items))
+    end
+end
+
 ns.On("PLAYER_LOGIN", function()
+    if ML.lostSave then Step("lost-history warning", function() ML:WarnLostSave() end) end
     if ns.Ledger then Step("recording setup", function() ns.Ledger:OnLogin() end) end
     if ns.Books then Step("Ledger tab setup", function() ns.Books:OnLogin() end) end
     if ML.InitUI then ML:InitUI(Step) end

@@ -207,6 +207,8 @@ Scan detail takes more. Scanning every 30 minutes all day can add about half a m
 
 **I play both factions, or more than one ruleset.** Auctionator 350 and later keep a separate price list for each ruleset and faction, and MendeLedger copies each one into the right auction house. Older Auctionator versions keep a single price list for everything since the WoW Forever update of November 20, 2026. With those, so that one auction house's prices never end up in another's history, MendeLedger records daily prices from its own scans for each auction house instead of copying Auctionator's list, and chat says so once. Updating Auctionator fixes this.
 
+**Random-suffix items were renamed.** Newer Auctionator versions identify random-suffix variants by number instead of by name. The first time you log in with version 0.4.1, MendeLedger moves their earlier history to the new names (chat says how many). A few variants whose suffix name is shared by two different suffixes (such as "of Intellect") can't be told apart and keep their earlier history as a separate entry.
+
 **An item shows up twice, once with a suffix.** Items with random enchantments, such as "of the Bear" or "of the Eagle", are listed separately for each suffix (Auctionator 350 and later record them that way), as well as once without a suffix for all of them together.
 
 **MendeLedger asks which auction house you use.** This only happens if the game won't tell it your region, ruleset or faction. Open the **Options** tab, click the right entry under **Auction Houses** and press **Use Here**, or type `/mendel use <name>`; `/mendel probe` shows what was missing. Nothing is lost while it waits: Auctionator keeps its last 21 days of prices.
@@ -218,6 +220,10 @@ Scan detail takes more. Scanning every 30 minutes all day can add about half a m
 **A sale is missing from the Ledger tab.** Sales are recorded when you open your mailbox, so open it once after selling. Mail you took before installing version 0.4.0 can't be read any more. Commodity purchases and deposits are only recorded while MendeLedger is enabled.
 
 **The time of a sale is when its mail arrived.** That's normally the moment it sold; a sale whose gold is held back for a while shows when the gold arrived.
+
+**MendeLedger says "your saved history didn't load".** The game couldn't read MendeLedger's saved file this time. Before you log out or type /reload, Alt-Tab and copy `World of Warcraft\_forever_\WTF\Account\<your account>\SavedVariables\MendeLedger.lua` (and `MendeLedger.lua.bak`, if there is one) somewhere safe: logging out replaces it with what MendeLedger has this session. A copy can often be recovered.
+
+**Before version 0.4.1, history could vanish.** A Lua saved file can hold at most about 262,000 separate values, and MendeLedger stored one per item history. With every random-suffix variant recorded, a large history could pass that limit; the game then couldn't load the file and the history was replaced. Version 0.4.1 packs the histories into a few large values when it saves, so the file stays far below the limit however much you keep, and it warns you if the file ever fails to load.
 
 **Something stopped working after a game or Auctionator update.** Type `/mendel probe` and include what it shows when you report the problem on the CurseForge page, along with your MendeLedger and Auctionator versions.
 

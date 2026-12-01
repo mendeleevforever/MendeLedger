@@ -453,7 +453,7 @@ function Ledger:StartMerge(fromKey, toKey)
         from.mergedInto[toKey] = true
         if ML.db.settings.realm == fromKey then ML.db.settings.realm = nil end
         Ledger.hist = nil
-        ns.Print(("moved the history recorded under %s into %s (%s daily prices). The old entry stays on the Options tab until you forget it."):format(
+        ns.Print(("moved the history recorded under %s into %s (%s daily prices)."):format(
             Ledger:RealmName(fromKey), Ledger:RealmName(toKey), ns.Commas(self.added)))
         Ledger:RefreshStats(toKey)
         Ledger:DropLegacy(fromKey)
@@ -1563,10 +1563,112 @@ function Ledger:FillNames(e)
     end
     local label = e.name
     if label and e.kind == "gear" and e.ilvl then label = ("%s (%s)"):format(label, tostring(e.ilvl)) end
-    if label and e.kind == "suffix" and e.suffix then label = label .. " " .. e.suffix end
+    if label and e.kind == "suffix" and e.suffix then label = label .. " " .. Ledger.SuffixText(e.suffix) end
     e.label = label
     e.lname = label and label:lower() or nil
     e.sn = e.lname or ("~" .. e.key)                 -- sort key: unnamed items last
+end
+
+-------------------------------------------------------------------------------
+-- Random-suffix keys. Auctionator 350 wrote "gr:<item>:<English suffix>";
+-- later versions write "gr:<item>:<n>", where n indexes Auctionator's suffix
+-- label list. Names show the label; history kept under the old keys is moved
+-- to the new ones once (MigrateSuffixKeys).
+-------------------------------------------------------------------------------
+local function SuffixLabels()
+    local Au = A()
+    local u = type(Au) == "table" and type(Au.Utilities) == "table" and Au.Utilities.SuffixLabels   -- RETEST
+    return type(u) == "table" and u or nil
+end
+
+function Ledger.SuffixText(suffix)
+    local n = tonumber(suffix)
+    if not n then return suffix end
+    local labels = SuffixLabels()
+    return (labels and Text(labels[n])) or ("(suffix " .. n .. ")")
+end
+
+function Ledger:MigrateSuffixKeys()
+    if ML.db.suffixKeys == 2 then return end
+    local labels = SuffixLabels()
+    if not labels then return end                    -- Auctionator without the list: nothing to map to
+    if ns.FindJob("merge") or ns.FindJob("scanmerge") then
+        -- history still being moved in may bring old keys: look again once it's in
+        C_Timer.After(10, function() Ledger:MigrateSuffixKeys() end)
+        return
+    end
+    local byLabel = {}
+    for i, l in ipairs(labels) do
+        l = Text(l)
+        if l then byLabel[l] = byLabel[l] or {}; table.insert(byLabel[l], i) end
+    end
+    local work = {}
+    for realmKey, realm in pairs(ML.db.realms) do
+        local stores = { { realm.items, true }, { realm.scans and realm.scans.items, false } }
+        for _, st in ipairs(stores) do
+            if type(st[1]) == "table" then
+                for k in pairs(st[1]) do
+                    if k:match("^gr:%d+:%D") then work[#work + 1] = { st[1], k, st[2] } end
+                end
+            end
+        end
+    end
+    if #work == 0 then ML.db.suffixKeys = 2 return end
+    local job = { name = "suffixkeys", label = "renaming random-suffix items", i = 1, moved = 0, kept = 0 }
+    function job:Step(deadline)
+        local compress, today = ML.db.settings.compress, ns.Today()
+        while self.i <= #work do
+            local w = work[self.i]
+            self.i = self.i + 1
+            local items, k, daily = w[1], w[2], w[3]
+            local s = items[k]
+            local id, label = k:match("^gr:(%d+):(.+)$")
+            local cands = s and id and byLabel[label]
+            local target
+            if cands and #cands == 1 then
+                target = cands[1]
+            elseif cands then
+                -- a label two suffixes share: the one this item already has a new key for
+                local found
+                for _, n in ipairs(cands) do
+                    if items["gr:" .. id .. ":" .. n] then
+                        if found then found = false break end
+                        found = n
+                    end
+                end
+                target = found or nil
+            end
+            if target then
+                local newKey = "gr:" .. id .. ":" .. target
+                local cur = items[newKey]
+                if cur then
+                    items[newKey] = Codec.Merge(cur, Codec.Decode(s), (Codec.Summary(cur)), compress, daily and today or nil) or cur
+                else
+                    items[newKey] = s
+                end
+                items[k] = nil
+                self.moved = self.moved + 1
+            else
+                self.kept = self.kept + 1                -- can't tell which suffix: left as it was
+            end
+            if ns.Clock() >= deadline then return false end
+        end
+        return true
+    end
+    function job:Progress() return self.i - 1, #work end
+    function job:OnDone()
+        if self.failed then return end
+        ML.db.suffixKeys = 2
+        for key in pairs(Ledger.index) do Ledger.index[key] = nil end
+        Ledger.hist, Ledger.scanHist = nil, nil
+        if self.moved > 0 then
+            ns.Print(("Auctionator now names random-suffix items by number: moved %s histories to the new names%s."):format(
+                ns.Commas(self.moved), self.kept > 0 and (" (%s kept as they were)"):format(ns.Commas(self.kept)) or ""))
+        end
+        for key in pairs(ML.db.realms) do Ledger:StatsChanged(key, true) end
+        ML:RequestUIRefresh(nil, true)
+    end
+    ns.StartJob(job)
 end
 
 -- Type, subtype, slot, icon and class of an item, asked once per item ID and
@@ -1919,6 +2021,7 @@ function Ledger:OnLogin()
     end
     self:HookScans()
     self:ScheduleRecord(10, "login", true)
+    C_Timer.After(8, function() Ledger:MigrateSuffixKeys() end)
     -- 0.2.9, once: read every Auctionator price list in full again. Merging is
     -- idempotent; this picks up days a session past midnight left unread.
     if (ML.db.catchUp or 0) < 1 then
