@@ -10,24 +10,26 @@ local addonName, ns = ...
 --     checked with GetInboxInvoiceInfo; a seller invoice gives the item,
 --     quantity, sale price, the auction house's cut and the deposit returned,
 --     and the mail's gold is what was received.
---   * Purchases of items: "Auction won" mail (buyer invoices).
---   * Purchases of commodities: they go straight to the bags without mail, so
---     they're recorded when the purchase succeeds (StartCommoditiesPurchase,
---     COMMODITY_PRICE_UPDATED, ConfirmCommoditiesPurchase, then
---     COMMODITY_PURCHASE_SUCCEEDED). If an "Auction won" mail also arrives for
---     one, it's matched to the record instead of being counted again.
+--   * Purchases, of items and commodities alike: "Auction won" mail. On WoW
+--     Forever every purchase is mailed, one mail per purchase even from
+--     several sellers ("Sold By: Multiple Sellers"). A buyer invoice gives the
+--     item and the price paid; the item ID comes from the attachments. The
+--     quantity is the invoice's count, else the stack size after the name
+--     ("Raw Longjaw Mud Snapper (100)"), else the attachments.
 --   * Deposits: when an auction is posted (PostItem / PostCommodity, with
 --     CalculateItemDeposit / CalculateCommodityDeposit), counted once the
 --     auction exists (AUCTION_HOUSE_AUCTION_CREATED).
 -- Mail has no ID, so a mail already counted is recognised by its invoice
 -- details and its arrival time (worked out from daysLeft), matched one to one:
--- two identical sales are both counted, and no mail is counted twice.
+-- two identical sales are both counted, and no mail is counted twice. The
+-- mailbox is read on every MAIL_INBOX_UPDATE, before any mail can be taken.
 --
 -- Records live in MendeLedgerDB.books.tx: { t = time, k = "sale" | "buy" |
 -- "deposit", h = auction house, ch = character (UnitGUID("player"), used whole
 -- as a key, never parsed), id = itemID or nil, n = item name, q = quantity,
 -- g = price (sale price, price paid, or deposit), c = AH cut, d = deposit
--- returned, m = gold received, src = "mail" or "ah" }.
+-- returned, m = gold received, src = "mail" (sales, purchases) or "ah"
+-- (deposits) }.
 
 local ML, Ledger = ns.ML, ns.Ledger
 local Num, Text = ns.Num, ns.Text
@@ -123,22 +125,6 @@ function Books:Add(r)
     return r
 end
 
--- A commodity purchase recorded at the auction house that an "Auction won"
--- mail now also reports
-local function FindUnmailedPurchase(id, name, q, paid, arrival)
-    local tx = DB().tx
-    for i = #tx, 1, -1 do
-        local r = tx[i]
-        if r.k == "buy" and r.src == "ah" and not r.mailed and r.q == q
-            and math.abs((r.g or 0) - paid) <= math.max(1, paid * 0.01)
-            and arrival >= r.t - 300 and arrival <= r.t + 7200
-            and ((id and r.id == id) or (name and r.n and r.n:lower() == name:lower())) then
-            return r
-        end
-    end
-    return nil
-end
-
 -------------------------------------------------------------------------------
 -- Mail
 -------------------------------------------------------------------------------
@@ -151,6 +137,43 @@ local function SubjectPattern(fmt)
     return "^" .. p .. "$"
 end
 Books.SubjectPattern = SubjectPattern
+
+-- Auction mail names a stack with its size: "Raw Longjaw Mud Snapper (100)"
+-- in the subject and the invoice text. The name without it, and the size.
+local function SplitCount(name)
+    if type(name) ~= "string" then return name, nil end
+    local base, n = name:match("^(.-) %((%d+)%)$")
+    if base and base ~= "" then return base, tonumber(n) end
+    return name, nil
+end
+Books.SplitCount = SplitCount
+
+-- The item ID and quantity of a mail's attachments (GetInboxItem: name,
+-- itemID, texture, count, ...; GetInboxItemLink as a fallback). nil, 0 once
+-- they've been taken.
+local function Attachments(i)
+    local getItem = rawget(_G, "GetInboxItem")                                                 -- RETEST
+    local getLink = rawget(_G, "GetInboxItemLink")
+    local slots = Num(rawget(_G, "ATTACHMENTS_MAX_RECEIVE")) or 16
+    local id, total = nil, 0
+    for a = 1, slots do
+        local itemID, count
+        if getItem then
+            local r = { ns.SafeCall(getItem, i, a) }
+            itemID, count = Num(r[2]), Num(r[4])
+        end
+        if not itemID and getLink then
+            local link = Text((ns.SafeCall(getLink, i, a)))
+            itemID = link and tonumber(link:match("item:(%d+)")) or nil
+        end
+        if itemID then
+            id = id or itemID
+            if itemID == id then total = total + (count or 1) end
+        end
+    end
+    return id, total
+end
+Books.Attachments = Attachments
 
 -- One pass over the open mailbox: every auction invoice not seen before
 -- becomes a record. Returns the number of new records.
@@ -173,14 +196,23 @@ function Books:ScanMail()
                 if kind == "seller" or kind == "buyer" then
                     local name = Text(inv[2])
                     local bid, deposit, cut = Num(inv[4]) or 0, Num(inv[6]) or 0, Num(inv[7]) or 0
-                    local count = Num(inv[11]) or 1
+                    local invCount = Num(inv[11])
+                    -- the quantity: the invoice's count, else the "(100)" after the name
+                    -- (in the invoice or the subject), else the attachments, else 1.
+                    -- A purchase from several sellers comes as one mail.
+                    local _, nameCount = SplitCount(name)
+                    if not nameCount and subject then nameCount = tonumber(subject:match("%((%d+)%)$")) end
+                    local count = invCount or nameCount
                     local id
-                    if kind == "buyer" and GetInboxItemLink then
-                        local link = Text((ns.SafeCall(GetInboxItemLink, i, 1)))
-                        id = link and tonumber(link:match("item:(%d+)")) or nil
+                    if kind == "buyer" then
+                        local aid, acount = Attachments(i)
+                        id = aid
+                        if not count and acount > 0 then count = acount end
                     end
+                    count = count or 1
                     found[#found + 1] = {
-                        sig = table.concat({ kind, name or "?", count, bid, deposit, cut }, "|"),
+                        -- only invoice details, so the mail is recognised after its items are taken
+                        sig = table.concat({ kind, name or "?", invCount or 1, bid, deposit, cut }, "|"),
                         arrival = arrival, kind = kind, name = name, id = id, count = count,
                         bid = bid, deposit = deposit, cut = cut, money = money,
                     }
@@ -189,8 +221,9 @@ function Books:ScanMail()
                 -- no invoices on this client: the subject and the gold still give a sale
                 local name = subject:match(soldPattern)
                 if name and money > 0 then
+                    local _, n = SplitCount(name)
                     found[#found + 1] = { sig = "seller|" .. name .. "|" .. money, arrival = arrival, kind = "seller",
-                                          name = name, count = nil, bid = money, deposit = 0, cut = 0, money = money }
+                                          name = name, count = n, bid = money, deposit = 0, cut = 0, money = money }
                 end
             end
         end
@@ -220,47 +253,22 @@ function Books:ScanMail()
 end
 
 function Books:FromMail(m)
-    local id = m.id or self:ItemIDByName(m.name)
+    local name, nameCount = SplitCount(m.name)                  -- "Iron Ore (100)" -> "Iron Ore", 100
+    local count = m.count or nameCount
+    local id = m.id or self:ItemIDByName(name)
     if m.kind == "seller" then
         -- the mail's gold is what was received; if it was already taken, work it out
         local received = (m.money and m.money > 0) and m.money or (m.bid - m.cut + m.deposit)
-        return self:Add({ t = m.arrival, k = "sale", id = id, n = m.name, q = m.count, g = m.bid, c = m.cut,
+        return self:Add({ t = m.arrival, k = "sale", id = id, n = name, q = count, g = m.bid, c = m.cut,
                           d = m.deposit, m = received, src = "mail" }) ~= nil
     end
-    local dup = FindUnmailedPurchase(id, m.name, m.count, m.bid, m.arrival)
-    if dup then
-        dup.mailed = true
-        return false
-    end
-    return self:Add({ t = m.arrival, k = "buy", id = id, n = m.name, q = m.count, g = m.bid, src = "mail" }) ~= nil
+    return self:Add({ t = m.arrival, k = "buy", id = id, n = name, q = count, g = m.bid, src = "mail" }) ~= nil
 end
 
 -------------------------------------------------------------------------------
--- Purchases of commodities and deposits, as they happen
+-- Deposits, as auctions are posted
 -------------------------------------------------------------------------------
-local purchase                  -- { id, q, unit, total, confirmed }
 local posts = {}                -- posts waiting for AUCTION_HOUSE_AUCTION_CREATED
-
-local function OnStartCommodities(itemID, quantity)
-    purchase = { id = Num(itemID), q = Num(quantity) }
-end
-
-local function OnConfirmCommodities(itemID, quantity)
-    local id = Num(itemID)
-    if not purchase or purchase.id ~= id then purchase = { id = id } end
-    purchase.confirmQ = Num(quantity) or purchase.q
-    purchase.confirmed = GetTime()
-end
-
-local function OnPurchaseSucceeded()
-    local p = purchase
-    purchase = nil
-    if not p or not p.confirmed or not p.id then return end
-    local q = p.confirmQ or p.q or 1
-    local paid = (p.total and p.q == q) and p.total or (p.unit and p.unit * q) or nil
-    if not paid then return end
-    Books:Add({ k = "buy", id = p.id, n = Books:ItemName(p.id), q = q, g = floor(paid), src = "ah" })
-end
 
 local function QueuePost(id, quantity, deposit)
     local post = { id = id, q = Num(quantity) or 1, deposit = Num(deposit), at = GetTime() }
@@ -295,13 +303,67 @@ function Books:Hook()
     if self.hooked or type(C_AuctionHouse) ~= "table" then return end
     self.hooked = true
     local AH = C_AuctionHouse
-    if type(AH.StartCommoditiesPurchase) == "function" then hooksecurefunc(AH, "StartCommoditiesPurchase", OnStartCommodities) end   -- RETEST
-    if type(AH.ConfirmCommoditiesPurchase) == "function" then hooksecurefunc(AH, "ConfirmCommoditiesPurchase", OnConfirmCommodities) end
-    if type(AH.PostItem) == "function" then hooksecurefunc(AH, "PostItem", OnPostItem) end
+    if type(AH.PostItem) == "function" then hooksecurefunc(AH, "PostItem", OnPostItem) end         -- RETEST
     if type(AH.PostCommodity) == "function" then hooksecurefunc(AH, "PostCommodity", OnPostCommodity) end
 end
 
+-- Versions 0.4.0 and 0.4.1 also recorded commodity purchases at the auction
+-- house, on the wrong belief that they skip the mailbox. Every purchase is
+-- mailed, so a purchase whose mail didn't match it exactly (one that came in
+-- several mails, say) was counted twice. Once: records already matched to
+-- their mail become mail records; the rest are removed, since their mail is
+-- counted, or will be when the mailbox is next opened.
+function Books:MigratePurchases()
+    local books = DB()
+    if (tonumber(books.v) or 0) >= 2 then return end
+    local removed = 0
+    for i = #books.tx, 1, -1 do
+        local r = books.tx[i]
+        if r.k == "buy" and r.src == "ah" then
+            if r.mailed then
+                r.src, r.mailed = "mail", nil
+            else
+                table.remove(books.tx, i)
+                removed = removed + 1
+            end
+        end
+    end
+    books.v = 2
+    if removed > 0 then
+        self.version = (self.version or 0) + 1
+        ns.Print(("purchases are now read only from your mailbox: removed %d purchase%s recorded at the auction house, which your mail also lists. Open your mailbox to bring the Ledger tab up to date."):format(
+            removed, removed == 1 and "" or "s"))
+    end
+    return removed
+end
+
+-- Records made before 0.4.3 may have kept a stack size in the item name
+-- ("Raw Longjaw Mud Snapper (100)"), without the item ID for sales, and with
+-- quantity 1 when the invoice gave none. Once: split the name, look the item
+-- up, and take the quantity from the name where it was left at 1.
+function Books:RepairStackNames()
+    local books = DB()
+    if (tonumber(books.v) or 0) >= 3 then return end
+    local fixed = 0
+    for _, r in ipairs(books.tx) do
+        if (r.k == "sale" or r.k == "buy") and type(r.n) == "string" then
+            local base, n = SplitCount(r.n)
+            if n then
+                r.n = base
+                if not r.id then r.id = self:ItemIDByName(base) end
+                if (r.q == nil or r.q == 1) and n > 1 then r.q = n end
+                fixed = fixed + 1
+            end
+        end
+    end
+    books.v = 3
+    if fixed > 0 then self.version = (self.version or 0) + 1 end
+    return fixed
+end
+
 function Books:OnLogin()
+    self:MigratePurchases()
+    self:RepairStackNames()
     self:Character()
     self:Hook()
 end
@@ -411,18 +473,9 @@ end
 -------------------------------------------------------------------------------
 -- Events
 -------------------------------------------------------------------------------
-local mailTimer
+-- read at once, every time: purchases are only known from their mail, so the
+-- mailbox is read before anything (the player or another addon) can take it
 ns.On("MAIL_INBOX_UPDATE", function()                                   -- RETEST
-    if not ML.db.settings.recordBooks then return end
-    if mailTimer then mailTimer:Cancel() end
-    mailTimer = C_Timer.NewTimer(0.3, function()
-        mailTimer = nil
-        Books:ScanMail()
-    end)
+    if ML.db.settings.recordBooks then Books:ScanMail() end
 end)
-ns.On("COMMODITY_PRICE_UPDATED", function(unitPrice, totalPrice)       -- RETEST
-    if purchase then purchase.unit, purchase.total = Num(unitPrice), Num(totalPrice) end
-end)
-ns.On("COMMODITY_PURCHASE_SUCCEEDED", OnPurchaseSucceeded)
-ns.On("COMMODITY_PURCHASE_FAILED", function() purchase = nil end)
 ns.On("AUCTION_HOUSE_AUCTION_CREATED", OnAuctionCreated)               -- RETEST

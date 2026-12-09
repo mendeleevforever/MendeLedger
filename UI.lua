@@ -691,7 +691,7 @@ function ML:SelectTab(key)
         f.legend:SetText(("MendeLedger %s"):format(ML.VERSION) .. DOT .. "Prices come from Auctionator's scans" .. DOT .. "/mendel help")
         self:RefreshOptions()
     elseif key == "books" then
-        f.legend:SetText("Sales come from your mailbox" .. DOT .. "Commodity purchases are recorded as you buy" .. DOT .. "Open your mailbox to bring it up to date")
+        f.legend:SetText("Sales and purchases come from your mailbox" .. DOT .. "Deposits are recorded as you post" .. DOT .. "Open your mailbox to bring it up to date")
         self:RefreshBooks()
     else
         f.legend:SetText("Click an item to graph it" .. DOT .. "Shift-click to link it" .. DOT .. "Hover the graph for each day's prices")
@@ -2325,7 +2325,7 @@ function ML:RefreshBooks()
         if not s.recordBooks then
             lines[#lines + 1] = "Recording sales and purchases is turned off on the Options tab."
         else
-            lines[#lines + 1] = "Sales and item purchases are read from your mailbox when you open it; commodity purchases and deposits are recorded at the auction house."
+            lines[#lines + 1] = "Sales and purchases are read from your mailbox when you open it; deposits are recorded when you post an auction."
         end
         bv.listEmpty:SetText(table.concat(lines, "\n\n"))
         bv.listEmpty:Show()
@@ -2459,7 +2459,7 @@ function ML:CreateOptionsView(f)
         "When a recording adds daily prices, one line in chat says how many. Scans and recordings that find nothing new stay quiet.",
         function(on) ML.db.settings.announce = on end)
     ov.booksCheck = MakeCheck(ov, 18, -538, "Record my sales and purchases (Ledger tab)", "Ledger tab",
-        "Reads \"Auction successful\" and \"Auction won\" mail when you open your mailbox, and records commodity purchases and deposits at the auction house. MendeLedger never takes mail, gold or items.",
+        "Reads \"Auction successful\" and \"Auction won\" mail when you open your mailbox, and records deposits when you post an auction. MendeLedger never takes mail, gold or items.",
         function(on) ML.db.settings.recordBooks = on end)
 
     ---------------------------------------------------------------- Storage

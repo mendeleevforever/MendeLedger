@@ -29,7 +29,7 @@ local ML = {}
 ns.ML = ML
 _G.MendeLedger = ML
 
-ML.VERSION          = "0.4.1"
+ML.VERSION          = "0.4.3"
 ML.TESTED_INTERFACE = 16001                                   -- RETEST: the build this was written against
 ML.PREFIX           = "|cffe6b422MendeLedger:|r "
 
@@ -556,14 +556,13 @@ function ns.Probe()
         "C_Item.GetItemInfoInstant, GetItemNameByID, RequestLoadItemDataByID + ITEM_DATA_LOAD_RESULT")   -- RETEST
     local invoices = type(rawget(_G, "GetInboxInvoiceInfo")) == "function"
     Add("Mail invoices", invoices and ns.eventOK.MAIL_INBOX_UPDATE,
-        invoices and "GetInboxInvoiceInfo + MAIL_INBOX_UPDATE: sales and item purchases from mail"
-        or "GetInboxInvoiceInfo missing: sales read from mail subjects and gold only")   -- RETEST
+        invoices and "GetInboxInvoiceInfo + MAIL_INBOX_UPDATE: sales and purchases from mail"
+        or "GetInboxInvoiceInfo missing: sales read from mail subjects and gold; purchases not recorded")   -- RETEST
     local AH = rawget(_G, "C_AuctionHouse")
-    local buys = type(AH) == "table" and AH.ConfirmCommoditiesPurchase and ns.eventOK.COMMODITY_PURCHASE_SUCCEEDED
     local postsOK = type(AH) == "table" and AH.PostItem and AH.CalculateItemDeposit
-    Add("Purchases and deposits", buys and postsOK, ("commodity purchases %s; deposits %s%s"):format(buys and "recorded" or "not available",
-        postsOK and "recorded" or "not available",
-        (postsOK and not ns.eventOK.AUCTION_HOUSE_AUCTION_CREATED) and " (at posting; AUCTION_HOUSE_AUCTION_CREATED missing)" or ""))   -- RETEST
+    Add("Deposits", postsOK, postsOK and ("recorded when you post an auction%s"):format(
+        ns.eventOK.AUCTION_HOUSE_AUCTION_CREATED and "" or " (AUCTION_HOUSE_AUCTION_CREATED missing: counted at posting)")
+        or "C_AuctionHouse.PostItem or CalculateItemDeposit missing: not recorded")   -- RETEST
     Add("Secret values", true, issecretvalue and "issecretvalue present: guards active" or "issecretvalue absent: guards idle")
     Add("Tooltip search", true, (C_TooltipInfo and C_TooltipInfo.GetItemByID) and "reads tooltips with C_TooltipInfo.GetItemByID"
         or "C_TooltipInfo missing: reads tooltips with a hidden tooltip")

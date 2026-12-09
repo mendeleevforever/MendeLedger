@@ -101,8 +101,7 @@ How it's counted:
 - **Profit** is income minus spent. A deposit lost on an auction that expired or was cancelled counts against your profit.
 
 Where the records come from:
-- **Sales** and **purchases of items** come from your mailbox ("Auction successful" and "Auction won" mail). They're recorded when you open your mailbox, at the time the mail arrived. MendeLedger only reads your mail: it never takes gold, items or mail.
-- **Purchases of commodities** (ores, herbs, cloth and other stackable goods) go straight into your bags without mail, so they're recorded at the auction house when you buy them.
+- **Sales** and **purchases** come from your mailbox ("Auction successful" and "Auction won" mail), whether you bought a single item or a stack of ore, herbs or cloth: everything you buy is mailed to you. They're recorded when you open your mailbox, at the time the mail arrived. A purchase from several sellers comes as one mail ("Sold By: Multiple Sellers") and shows as one line with the whole quantity, such as 100 Raw Longjaw Mud Snapper. MendeLedger only reads your mail: it never takes gold, items or mail.
 - **Deposits** are recorded when you post an auction.
 
 ## Searching
@@ -217,7 +216,9 @@ Scan detail takes more. Scanning every 30 minutes all day can add about half a m
 
 **The window is off the screen.** Type `/mendel reset`.
 
-**A sale is missing from the Ledger tab.** Sales are recorded when you open your mailbox, so open it once after selling. Mail you took before installing version 0.4.0 can't be read any more. Commodity purchases and deposits are only recorded while MendeLedger is enabled.
+**A sale or purchase is missing from the Ledger tab.** Sales and purchases are recorded when you open your mailbox, so open it once after selling or buying, with MendeLedger enabled. Mail taken while MendeLedger was disabled, or before you installed version 0.4.0, can't be read any more. Deposits are only recorded while MendeLedger is enabled.
+
+**Some purchases disappeared after updating to 0.4.2.** Versions 0.4.0 and 0.4.1 also recorded commodity purchases at the auction house, wrongly assuming they don't come by mail, so a purchase could be counted twice. Version 0.4.2 removes those extra records once (chat says how many) and counts every purchase from its mail. A purchase whose mail you haven't opened yet appears the next time you open your mailbox.
 
 **The time of a sale is when its mail arrived.** That's normally the moment it sold; a sale whose gold is held back for a while shows when the gold arrived.
 
