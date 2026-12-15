@@ -1932,13 +1932,17 @@ local GREEN, RED = { 0.35, 0.82, 0.35 }, { 0.92, 0.36, 0.3 }
 local KIND_NAMES = { sale = "Sold", buy = "Bought", deposit = "Deposit" }
 local KIND_COLORS = { sale = GREEN, buy = RED, deposit = C.muted }
 
--- "+12g 50s" in green, "-3g" in red, "0" in grey
+-- Amounts on the Ledger tab: the coin letters always in their coin colours
+-- (g gold, s silver, c copper); the digits green for a gain, red for a loss
+-- ("+12g 50s", "-3g"), "0" in grey
 local function SignedMoney(v)
     v = v or 0
-    if v > 0 then return Hex(GREEN) .. "+" .. ns.PlainMoney(v) .. "|r" end
-    if v < 0 then return Hex(RED) .. "-" .. ns.PlainMoney(-v) .. "|r" end
+    if v > 0 then return ns.CoinMoney(v, Hex(GREEN), "+") end
+    if v < 0 then return ns.CoinMoney(-v, Hex(RED), "-") end
     return GREY .. "0|r"
 end
+-- an amount whose digits keep the colour given (or of the text around them)
+local function Coins(v, rgb) return ns.CoinMoney(v, rgb and Hex(rgb) or nil) end
 
 local function TxItemName(r)
     local name, q
@@ -2092,9 +2096,9 @@ end
 local function PeriodTooltip(owner, p)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:AddLine(p.label, 1, 0.82, 0)
-    GameTooltip:AddDoubleLine("Income from sales", ns.PlainMoney(p.income), 0.75, 0.75, 0.75, GREEN[1], GREEN[2], GREEN[3])
-    GameTooltip:AddDoubleLine("Purchases", ns.PlainMoney(p.purchases), 0.75, 0.75, 0.75, RED[1], RED[2], RED[3])
-    GameTooltip:AddDoubleLine("Deposits paid", ns.PlainMoney(p.deposits), 0.75, 0.75, 0.75, RED[1], RED[2], RED[3])
+    GameTooltip:AddDoubleLine("Income from sales", Coins(p.income, GREEN), 0.75, 0.75, 0.75, GREEN[1], GREEN[2], GREEN[3])
+    GameTooltip:AddDoubleLine("Purchases", Coins(p.purchases, RED), 0.75, 0.75, 0.75, RED[1], RED[2], RED[3])
+    GameTooltip:AddDoubleLine("Deposits paid", Coins(p.deposits, RED), 0.75, 0.75, 0.75, RED[1], RED[2], RED[3])
     GameTooltip:AddDoubleLine("Profit", SignedMoney(p.profit), 1, 1, 1, 1, 1, 1)
     GameTooltip:AddLine(("%s sold, %s bought"):format(ns.Commas(p.sold), ns.Commas(p.bought)), 0.6, 0.6, 0.6)
     GameTooltip:Show()
@@ -2187,16 +2191,16 @@ function ML:TxTooltip(owner, r)
     GameTooltip:AddLine(("%s at %s"):format(date("%A, %B %d, %Y", r.t), ns.TimeLabel(r.t)), 0.75, 0.75, 0.75)
     if r.q then GameTooltip:AddDoubleLine("Quantity", ns.Commas(r.q), 0.75, 0.75, 0.75, 1, 1, 1) end
     if r.k == "sale" then
-        GameTooltip:AddDoubleLine("Sale price", ns.PlainMoney(r.g or 0), 0.75, 0.75, 0.75, 1, 1, 1)
-        if r.q and r.q > 1 and r.g then GameTooltip:AddDoubleLine("Each", ns.PlainMoney(math.floor(r.g / r.q)), 0.75, 0.75, 0.75, 1, 1, 1) end
-        GameTooltip:AddDoubleLine("Auction house cut", ns.PlainMoney(r.c or 0), 0.75, 0.75, 0.75, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Deposit returned", ns.PlainMoney(r.d or 0), 0.75, 0.75, 0.75, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Gold received", ns.PlainMoney(r.m or 0), 0.75, 0.75, 0.75, GREEN[1], GREEN[2], GREEN[3])
+        GameTooltip:AddDoubleLine("Sale price", Coins(r.g or 0), 0.75, 0.75, 0.75, 1, 1, 1)
+        if r.q and r.q > 1 and r.g then GameTooltip:AddDoubleLine("Each", Coins(math.floor(r.g / r.q)), 0.75, 0.75, 0.75, 1, 1, 1) end
+        GameTooltip:AddDoubleLine("Auction house cut", Coins(r.c or 0), 0.75, 0.75, 0.75, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Deposit returned", Coins(r.d or 0), 0.75, 0.75, 0.75, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Gold received", Coins(r.m or 0, GREEN), 0.75, 0.75, 0.75, GREEN[1], GREEN[2], GREEN[3])
     elseif r.k == "buy" then
-        GameTooltip:AddDoubleLine("Price paid", ns.PlainMoney(r.g or 0), 0.75, 0.75, 0.75, RED[1], RED[2], RED[3])
-        if r.q and r.q > 1 and r.g then GameTooltip:AddDoubleLine("Each", ns.PlainMoney(math.floor(r.g / r.q)), 0.75, 0.75, 0.75, 1, 1, 1) end
+        GameTooltip:AddDoubleLine("Price paid", Coins(r.g or 0, RED), 0.75, 0.75, 0.75, RED[1], RED[2], RED[3])
+        if r.q and r.q > 1 and r.g then GameTooltip:AddDoubleLine("Each", Coins(math.floor(r.g / r.q)), 0.75, 0.75, 0.75, 1, 1, 1) end
     else
-        GameTooltip:AddDoubleLine("Deposit", ns.PlainMoney(r.g or 0), 0.75, 0.75, 0.75, RED[1], RED[2], RED[3])
+        GameTooltip:AddDoubleLine("Deposit", Coins(r.g or 0, RED), 0.75, 0.75, 0.75, RED[1], RED[2], RED[3])
     end
     GameTooltip:AddDoubleLine("Character", ns.Books:CharacterName(r.ch), 0.75, 0.75, 0.75, 1, 1, 1)
     if r.h then GameTooltip:AddDoubleLine("Auction house", Ledger:RealmName(r.h), 0.75, 0.75, 0.75, 1, 1, 1) end
@@ -2222,8 +2226,8 @@ function ML:DrawBooksChart(periods)
     ch.zero:SetPoint("RIGHT", plot, "TOPRIGHT", 0, -half)
     ch.mid:ClearAllPoints()
     ch.mid:SetPoint("RIGHT", plot, "TOPLEFT", -6, -half)
-    ch.top:SetText(#cols > 0 and ns.AxisMoney(maxV) or "")
-    ch.bottom:SetText(#cols > 0 and ("-" .. ns.AxisMoney(maxV)) or "")
+    ch.top:SetText(#cols > 0 and ns.CoinAxis(maxV) or "")
+    ch.bottom:SetText(#cols > 0 and ns.CoinAxis(maxV, nil, "-") or "")
     ch.mid:SetShown(#cols > 0)
     ch.empty:SetText(#cols == 0 and "Nothing to chart yet" or "")
     local slot = pw / BAR_COLS
@@ -2310,7 +2314,7 @@ function ML:RefreshBooks()
 
     local cur = Books:Current(kind, scope, house)
     bv.stats:SetText(("%s:  income %s" .. DOT .. "spent %s" .. DOT .. "profit %s"):format(BOOK_PERIOD_NAMES[kind] or "",
-        ns.PlainMoney(cur.income), ns.PlainMoney(cur.spent), SignedMoney(cur.profit)))
+        Coins(cur.income), Coins(cur.spent), SignedMoney(cur.profit)))
 
     local selected
     for _, p in ipairs(periods) do if p.start == self.booksSelected then selected = p end end
@@ -2336,12 +2340,12 @@ function ML:RefreshBooks()
     self:DrawBooksChart(periods)
     local p = selected
     bv.summaryTitle:SetText(p and p.label or "Summary")
-    bv.sum.income:SetText(p and ns.PlainMoney(p.income) or "—")
-    bv.sum.spent:SetText(p and ns.PlainMoney(p.spent) or "—")
+    bv.sum.income:SetText(p and Coins(p.income) or "—")
+    bv.sum.spent:SetText(p and Coins(p.spent) or "—")
     bv.sum.profit:SetText(p and SignedMoney(p.profit) or "—")
-    bv.sum.purchases:SetText(p and ns.PlainMoney(p.purchases) or "—")
-    bv.sum.deposits:SetText(p and ns.PlainMoney(p.deposits) or "—")
-    bv.sum.cut:SetText(p and ns.PlainMoney(p.cut) or "—")
+    bv.sum.purchases:SetText(p and Coins(p.purchases) or "—")
+    bv.sum.deposits:SetText(p and Coins(p.deposits) or "—")
+    bv.sum.cut:SetText(p and Coins(p.cut) or "—")
     bv.sum.sold:SetText(p and ns.Commas(p.sold) or "—")
     bv.sum.bought:SetText(p and ns.Commas(p.bought) or "—")
     bv.txList:SetData(p and p.tx or {}, true)
@@ -2723,8 +2727,8 @@ local function AddShortcutTooltip(tooltip)
     end
     if ML.db and ns.Books and #ML.db.books.tx > 0 then
         local today = ns.Books:Current("day", "char")
-        tooltip:AddLine(("Today: %s profit (income %s, spent %s)"):format(SignedMoney(today.profit), ns.PlainMoney(today.income),
-            ns.PlainMoney(today.spent)), C.muted[1], C.muted[2], C.muted[3])
+        tooltip:AddLine(("Today: %s profit (income %s, spent %s)"):format(SignedMoney(today.profit), Coins(today.income),
+            Coins(today.spent)), C.muted[1], C.muted[2], C.muted[3])
     end
 end
 

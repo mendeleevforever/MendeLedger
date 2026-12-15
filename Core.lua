@@ -29,7 +29,7 @@ local ML = {}
 ns.ML = ML
 _G.MendeLedger = ML
 
-ML.VERSION          = "0.4.3"
+ML.VERSION          = "0.4.4"
 ML.TESTED_INTERFACE = 16001                                   -- RETEST: the build this was written against
 ML.PREFIX           = "|cffe6b422MendeLedger:|r "
 
@@ -151,6 +151,41 @@ function ns.AxisMoney(copper)
         return (("%.1f"):format(s):gsub("%.0$", "")) .. "s"
     end
     return ("%dc"):format(floor(copper + 0.5))
+end
+
+-- Money with each coin letter in its own colour (g gold, s silver, c copper)
+-- and the digits in numHex (a "|cffrrggbb" code), or, without it, in the
+-- colour of the text around them. sign ("+" or "-") takes the digits' colour.
+-- The same amounts as ns.Money: "12g 50s", "3s 20c", "45c".
+local COIN_HEX = { g = GOLD, s = SILVER, c = COPPER }
+local function MoneyParts(copper)
+    local g, s, c = floor(copper / 10000), floor((copper % 10000) / 100), copper % 100
+    if g > 0 then
+        if s > 0 and g < 1000 then return { ns.Commas(g), "g", tostring(s), "s" } end
+        return { ns.Commas(g), "g" }
+    end
+    if s > 0 then
+        if c > 0 then return { tostring(s), "s", tostring(c), "c" } end
+        return { tostring(s), "s" }
+    end
+    return { tostring(c), "c" }
+end
+local function Digits(text, numHex) return numHex and (numHex .. text .. "|r") or text end
+function ns.CoinMoney(copper, numHex, sign)
+    copper = ns.Num(copper)
+    if not copper then return "|cff9d9d9d—|r" end
+    local p = MoneyParts(floor(copper + 0.5))
+    local out = {}
+    for i = 1, #p, 2 do
+        local unit = p[i + 1]
+        out[#out + 1] = Digits(((i == 1 and sign) or "") .. p[i], numHex) .. COIN_HEX[unit] .. unit .. "|r"
+    end
+    return table.concat(out, " ")
+end
+-- A graph axis label ("1.5g", "50s") with its coin letter coloured
+function ns.CoinAxis(copper, numHex, sign)
+    local num, unit = ns.AxisMoney(copper):match("^(.-)([gsc])$")
+    return Digits((sign or "") .. num, numHex) .. COIN_HEX[unit] .. unit .. "|r"
 end
 
 -- Auctionator counts days from 1 Jan 2020, local time. Use its own constant

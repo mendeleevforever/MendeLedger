@@ -95,6 +95,8 @@ Your own auction house business: what you sold and bought, for how much and when
   - **Summary** of the chosen period: income from sales, spent, profit, purchases, deposits paid, the auction house's cut, items sold and items bought.
   - Every sale, purchase and deposit in the period, newest first, with time, item, quantity and gold. Hover one for its details (sale price, cut, deposit returned, gold received, character); click it to see the item's price history on the Log tab, or shift-click to link it.
 
+Amounts show the **g**, **s** and **c** in gold, silver and copper; the numbers of a gain (+) are green and those of a loss (-) red.
+
 How it's counted:
 - **Income** is the gold you receive from sales: the sale price, minus the auction house's cut, plus the deposit you get back.
 - **Spent** is what you pay for purchases plus the deposits you pay when you post auctions.
